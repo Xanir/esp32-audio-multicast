@@ -3,3 +3,5 @@
 dependencies:
   # Use the Espressif cJSON managed component from the registry
   espressif/cjson: "*"
+  # TinyUSB for USB Audio Device support
+  espressif/esp_tinyusb: "^1.0.0"
