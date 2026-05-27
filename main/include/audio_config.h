@@ -1,14 +1,9 @@
 #pragma once
 
-// Audio settings
+// Audio settings (application-level constants only)
+// TinyUSB class driver configuration (CFG_TUD_AUDIO_*) lives exclusively in
+// tusb_config.h so it is visible to both the TinyUSB library and application code.
+// Redefining those macros here would silently override the correct values.
 #define AUDIO_SAMPLE_RATE 48000
 #define AUDIO_CHANNELS 2
 #define AUDIO_BIT_DEPTH 16
-
-// TinyUSB Audio configuration
-#define CFG_TUD_AUDIO 1
-#define CFG_TUD_AUDIO_ENABLE_EP_OUT 1
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN TUD_AUDIO_DESC_IAD_LEN
-#define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ 64
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX 192
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ 192

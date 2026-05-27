@@ -1,28 +1,36 @@
 // USB Descriptors for Audio Device
 #include "tinyusb.h"
+#include "tusb.h"
 #include "class/audio/audio.h"
-#include "device/usbd.h"
+#include "class/cdc/cdc.h"
 
-// Stereo speaker descriptor length (calculated from descriptor components)
-#define TUD_AUDIO_SPEAKER_STEREO_DESC_LEN (TUD_AUDIO_DESC_IAD_LEN\
-  + TUD_AUDIO_DESC_STD_AC_LEN\
-  + TUD_AUDIO_DESC_CS_AC_LEN\
-  + TUD_AUDIO_DESC_CLK_SRC_LEN\
-  + TUD_AUDIO_DESC_INPUT_TERM_LEN\
-  + TUD_AUDIO_DESC_OUTPUT_TERM_LEN\
-  + TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN\
-  + TUD_AUDIO_DESC_STD_AS_INT_LEN\
-  + TUD_AUDIO_DESC_STD_AS_INT_LEN\
-  + TUD_AUDIO_DESC_CS_AS_INT_LEN\
-  + TUD_AUDIO_DESC_TYPE_I_FORMAT_LEN\
-  + TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN\
-  + TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN)
+// Global flag to switch between Audio and Provisioning (CDC) modes
+// Set in usb_audio.cpp based on GPIO 18 state
+bool g_provisioning_mode = false;
 
-// Device Descriptor
-tusb_desc_device_t const desc_device = {
+// Device Descriptor (Audio Mode)
+tusb_desc_device_t const desc_device_audio = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = 0x0200,
+    .bcdUSB = 0x0200,  // USB 2.0
+    .bDeviceClass = 0x00,
+    .bDeviceSubClass = 0x00,
+    .bDeviceProtocol = 0x00,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = 0x303A,  // Espressif
+    .idProduct = 0x4002,
+    .bcdDevice = 0x0100,
+    .iManufacturer = 0x01,
+    .iProduct = 0x02,
+    .iSerialNumber = 0x03,
+    .bNumConfigurations = 0x01
+};
+
+// Device Descriptor (Provisioning Mode - CDC)
+tusb_desc_device_t const desc_device_provisioning = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0200,  // USB 2.0
     .bDeviceClass = TUSB_CLASS_MISC,
     .bDeviceSubClass = MISC_SUBCLASS_COMMON,
     .bDeviceProtocol = MISC_PROTOCOL_IAD,
@@ -36,87 +44,102 @@ tusb_desc_device_t const desc_device = {
     .bNumConfigurations = 0x01
 };
 
-// Invoked when received GET DEVICE DESCRIPTOR
-uint8_t const* tud_descriptor_device_cb(void) {
-    return (uint8_t const*)&desc_device;
-}
-
-// Configuration Descriptor
+// Configuration Descriptor (Audio Mode)
 enum {
     ITF_NUM_AUDIO_CONTROL = 0,
     ITF_NUM_AUDIO_STREAMING,
-    ITF_NUM_TOTAL
+    ITF_NUM_TOTAL_AUDIO
 };
 
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_AUDIO_SPEAKER_STEREO_DESC_LEN)
+#define SAMPLE_RATE 48000
+#define N_BYTES_PER_SAMPLE 2
+#define N_BITS_PER_SAMPLE (N_BYTES_PER_SAMPLE * 8)
+
 #define EPNUM_AUDIO_OUT 0x01
 
-// Stereo speaker descriptor macro (2-channel audio output)
-#define TUD_AUDIO_SPEAKER_STEREO_DESCRIPTOR(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epsize) \
-  TUD_AUDIO_DESC_IAD(/*_firstitf*/ _itfnum, /*_nitfs*/ 0x02, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_STD_AC(/*_itfnum*/ _itfnum, /*_nEPs*/ 0x00, /*_stridx*/ _stridx),\
-  TUD_AUDIO_DESC_CS_AC(/*_bcdADC*/ 0x0200, /*_category*/ AUDIO_FUNC_DESKTOP_SPEAKER, /*_totallen*/ TUD_AUDIO_DESC_CLK_SRC_LEN+TUD_AUDIO_DESC_INPUT_TERM_LEN+TUD_AUDIO_DESC_OUTPUT_TERM_LEN+TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN, /*_ctrl*/ AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),\
-  TUD_AUDIO_DESC_CLK_SRC(/*_clkid*/ 0x04, /*_attr*/ AUDIO_CLOCK_SOURCE_ATT_INT_FIX_CLK, /*_ctrl*/ (AUDIO_CTRL_R << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS), /*_assocTerm*/ 0x01,  /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_INPUT_TERM(/*_termid*/ 0x01, /*_termtype*/ AUDIO_TERM_TYPE_USB_STREAMING, /*_assocTerm*/ 0x00, /*_clkid*/ 0x04, /*_nchannelslogical*/ 0x02, /*_channelcfg*/ AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_idxchannelnames*/ 0x00, /*_ctrl*/ 0 * (AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS), /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_OUTPUT_TERM(/*_termid*/ 0x03, /*_termtype*/ AUDIO_TERM_TYPE_OUT_DESKTOP_SPEAKER, /*_assocTerm*/ 0x01, /*_srcid*/ 0x02, /*_clkid*/ 0x04, /*_ctrl*/ 0x0000, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(/*_unitid*/ 0x02, /*_srcid*/ 0x01, /*_ctrlch0master*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS, /*_ctrlch1*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS, /*_ctrlch2*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_STD_AS_INT(/*_itfnum*/ (uint8_t)((_itfnum) + 1), /*_altset*/ 0x00, /*_nEPs*/ 0x00, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_STD_AS_INT(/*_itfnum*/ (uint8_t)((_itfnum) + 1), /*_altset*/ 0x01, /*_nEPs*/ 0x01, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_CS_AS_INT(/*_termid*/ 0x01, /*_ctrl*/ AUDIO_CTRL_NONE, /*_formattype*/ AUDIO_FORMAT_TYPE_I, /*_formats*/ AUDIO_DATA_FORMAT_TYPE_I_PCM, /*_nchannelsphysical*/ 0x02, /*_channelcfg*/ AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_stridx*/ 0x00),\
-  TUD_AUDIO_DESC_TYPE_I_FORMAT(_nBytesPerSample, _nBitsUsedPerSample),\
-  TUD_AUDIO_DESC_STD_AS_ISO_EP(/*_ep*/ _epout, /*_attr*/ (uint8_t) ((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ASYNCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_DATA), /*_maxEPsize*/ _epsize, /*_interval*/ 0x01),\
-  TUD_AUDIO_DESC_CS_AS_ISO_EP(/*_attr*/ AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, /*_ctrl*/ AUDIO_CTRL_NONE, /*_lockdelayunit*/ AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED, /*_lockdelay*/ 0x0000)
+// UAC 1.0 (Audio 1.0) definitions
+#define TUD_AUDIO_10_CTRL_DESC_LEN (TUD_AUDIO_DESC_IAD_LEN + TUD_AUDIO_DESC_STD_AC_LEN + 9 + 12 + 9)
+#define TUD_AUDIO_10_AS_DESC_LEN (TUD_AUDIO_DESC_STD_AS_INT_LEN + TUD_AUDIO_DESC_STD_AS_INT_LEN + 7 + 11 + 9 + 7)
 
-uint8_t const desc_configuration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, CONFIG_TOTAL_LEN, 0, 100),
-    TUD_AUDIO_SPEAKER_STEREO_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, /*stridx*/4, /*bytesPerSample*/2, /*bitsUsed*/16, 
-                                        EPNUM_AUDIO_OUT, /*epsize*/CFG_TUD_AUDIO_EP_SZ_OUT)
+#define CONFIG_AUDIO_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_AUDIO_10_CTRL_DESC_LEN + TUD_AUDIO_10_AS_DESC_LEN)
+
+uint8_t const desc_configuration_audio[] = {
+    // Config Descriptor
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_AUDIO, 0, CONFIG_AUDIO_TOTAL_LEN, 0x00, 100),
+
+    // IAD
+    TUD_AUDIO_DESC_IAD(ITF_NUM_AUDIO_CONTROL, 2, 0),
+
+    // Audio Control Interface (Standard)
+    TUD_AUDIO_DESC_STD_AC(ITF_NUM_AUDIO_CONTROL, 0, 0),
+
+    // Audio Control Interface (Class-Specific Header) - UAC 1.0 format
+    9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_HEADER, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(30), 1, (uint8_t)(ITF_NUM_AUDIO_STREAMING),
+
+    // Input Terminal
+    12, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_INPUT_TERMINAL, 0x01, U16_TO_U8S_LE(AUDIO_TERM_TYPE_USB_STREAMING), 0x00, 2, U16_TO_U8S_LE(0x0003), 0x00, 0x00,
+
+    // Output Terminal
+    9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_OUTPUT_TERMINAL, 0x02, U16_TO_U8S_LE(AUDIO_TERM_TYPE_OUT_GENERIC_SPEAKER), 0x00, 0x01, 0x00,
+
+    // Audio Streaming Interface (Alt 0)
+    TUD_AUDIO_DESC_STD_AS_INT(ITF_NUM_AUDIO_STREAMING, 0, 0, 0),
+
+    // Audio Streaming Interface (Alt 1)
+    TUD_AUDIO_DESC_STD_AS_INT(ITF_NUM_AUDIO_STREAMING, 1, 1, 0),
+
+    // Class-Specific AS General
+    7, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_AS_GENERAL, 0x01, 0x01, U16_TO_U8S_LE(0x0001),
+
+    // Type I Format
+    11, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_FORMAT_TYPE, 0x01, 2, N_BYTES_PER_SAMPLE, N_BITS_PER_SAMPLE, 1, (uint8_t)((SAMPLE_RATE) & 0xFF), (uint8_t)((SAMPLE_RATE >> 8) & 0xFF), (uint8_t)((SAMPLE_RATE >> 16) & 0xFF),
+
+    // Endpoint
+    9, TUSB_DESC_ENDPOINT, EPNUM_AUDIO_OUT, (TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ASYNCHRONOUS), U16_TO_U8S_LE(CFG_TUD_AUDIO_EP_SZ_OUT), 0x01, 0x00, 0x00,
+
+    // Class-Specific AS Isochronous Audio Data Endpoint
+    7, TUSB_DESC_CS_ENDPOINT, AUDIO_CS_EP_SUBTYPE_GENERAL, 0x01, 0x00, 0x00, 0x00
 };
 
-// Invoked when received GET CONFIGURATION DESCRIPTOR
-uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
-    (void)index;
-    return desc_configuration;
-}
-
-// String Descriptors
-char const* string_desc_arr[] = {
-    NULL,                      // 0: Language
-    "Espressif",               // 1: Manufacturer
-    "ESP32-S3 Audio Device",   // 2: Product
-    "123456",                  // 3: Serial Number
-    "ESP32 Audio",             // 4: Audio Interface
+// Configuration Descriptor (Provisioning Mode - CDC)
+enum {
+    ITF_NUM_CDC = 0,
+    ITF_NUM_CDC_DATA,
+    ITF_NUM_TOTAL_PROVISIONING
 };
 
-static uint16_t _desc_str[32];
+#define EPNUM_CDC_NOTIF 0x81
+#define EPNUM_CDC_OUT   0x02
+#define EPNUM_CDC_IN    0x82
 
-// Invoked when received GET STRING DESCRIPTOR request
-uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
-    (void)langid;
+#define CONFIG_PROVISIONING_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN)
 
-    uint8_t chr_count;
+uint8_t const desc_configuration_provisioning[] = {
+    // Config Descriptor
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL_PROVISIONING, 0, CONFIG_PROVISIONING_TOTAL_LEN, 0x00, 100),
 
-    if (index == 0) {
-        // Language ID descriptor
-        _desc_str[1] = 0x0409; // English (United States)
-        chr_count = 1;
-    } else {
-        if (index >= sizeof(string_desc_arr) / sizeof(string_desc_arr[0])) {
-            return NULL;
-        }
+    // CDC Descriptor
+    TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, 4, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64)
+};
 
-        const char* str = string_desc_arr[index];
-        if (str == NULL) return NULL;
+// String Descriptors (Audio)
+char const* string_desc_arr_audio[] = {
+    "\x09\x04",                // 0: Language ID (English US)
+    "Generic",                 // 1: Manufacturer
+    "USB Audio Device",        // 2: Product
+    "0001",                    // 3: Serial Number
+    "USB Audio",               // 4: Audio Interface
+};
 
-        chr_count = strlen(str);
-        if (chr_count > 31) chr_count = 31;
+// String Descriptors (Provisioning)
+char const* string_desc_arr_provisioning[] = {
+    "\x09\x04",                // 0: Language ID (English US)
+    "Generic",                 // 1: Manufacturer
+    "Provisioning Mode",       // 2: Product
+    "0001",                    // 3: Serial Number
+    "CDC Serial",              // 4: CDC Interface
+};
 
-        for (uint8_t i = 0; i < chr_count; i++) {
-            _desc_str[1 + i] = str[i];
-        }
-    }
-
-    _desc_str[0] = (TUSB_DESC_STRING << 8) | (2 * chr_count + 2);
-
-    return _desc_str;
-}
+// Compile-time validation of descriptor sizes
+_Static_assert(sizeof(desc_configuration_audio) == CONFIG_AUDIO_TOTAL_LEN, "Audio configuration descriptor size mismatch");
+_Static_assert(sizeof(desc_configuration_provisioning) == CONFIG_PROVISIONING_TOTAL_LEN, "Provisioning configuration descriptor size mismatch");
