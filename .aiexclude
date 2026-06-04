@@ -1,0 +1,53 @@
+# Exclude build artifacts and output directories
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+**/out
+
+# Exclude IDE and editor specific files
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Exclude local history
+.history/
+
+# Exclude package managers and build tools
+node_modules/
+build/
+dist/
+vendor/
+
+# Exclude sensitive configuration and secrets
+*.env
+**/appsettings*.json
+**/client_secret*.json
+*.p12
+*.key
+*.pem
+*.cer
+*.cfg
+**/*secrets*.*
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+
+# Exclude IDE metadata
+.idea/
+*.sln.iml   

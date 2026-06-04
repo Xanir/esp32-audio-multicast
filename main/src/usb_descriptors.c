@@ -94,8 +94,8 @@ uint8_t const desc_configuration_audio[] = {
     // Type I Format
     11, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_FORMAT_TYPE, 0x01, 2, N_BYTES_PER_SAMPLE, N_BITS_PER_SAMPLE, 1, (uint8_t)((SAMPLE_RATE) & 0xFF), (uint8_t)((SAMPLE_RATE >> 8) & 0xFF), (uint8_t)((SAMPLE_RATE >> 16) & 0xFF),
 
-    // Endpoint
-    9, TUSB_DESC_ENDPOINT, EPNUM_AUDIO_OUT, (TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ASYNCHRONOUS), U16_TO_U8S_LE(CFG_TUD_AUDIO_EP_SZ_OUT), 0x01, 0x00, 0x00,
+    // Endpoint (adaptive sync: device adapts to host rate, no feedback EP needed)
+    9, TUSB_DESC_ENDPOINT, EPNUM_AUDIO_OUT, (TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ADAPTIVE), U16_TO_U8S_LE(CFG_TUD_AUDIO_EP_SZ_OUT), 0x01, 0x00, 0x00,
 
     // Class-Specific AS Isochronous Audio Data Endpoint
     7, TUSB_DESC_CS_ENDPOINT, AUDIO_CS_EP_SUBTYPE_GENERAL, 0x01, 0x00, 0x00, 0x00
