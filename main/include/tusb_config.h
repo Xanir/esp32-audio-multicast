@@ -98,7 +98,7 @@ extern "C" {
 #define CFG_TUD_AUDIO_ENABLE_EP_OUT 1
 #endif
 
-// Audio format configuration - 48kHz, 24-bit, Stereo
+// Audio format configuration - 48kHz, 16-bit, Stereo
 #ifndef CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX
 #define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX 2
 #endif
@@ -106,33 +106,33 @@ extern "C" {
 #define CFG_TUD_AUDIO_FUNC_1_CHANNEL_PER_FIFO_RX 2
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX
-#define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX 3
+#define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX 2
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX
-#define CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX 24
+#define CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX 16
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE
 #define CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE 48000
 #endif
 
-// EP and buffer size - for 48kHz, stereo, 24-bit
-// 48000 samples/sec * 2 channels * 3 bytes/sample = 288000 bytes/sec
-// For 1ms frame: 288 bytes
+// EP and buffer size - for 48kHz, stereo, 16-bit
+// 48000 samples/sec * 2 channels * 2 bytes/sample = 192000 bytes/sec
+// For 1ms frame: 192 bytes
 #ifndef CFG_TUD_AUDIO_EP_SZ_OUT
-#define CFG_TUD_AUDIO_EP_SZ_OUT 288
+#define CFG_TUD_AUDIO_EP_SZ_OUT 192
 #endif
 
 #ifndef CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX
-#define CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX 3
+#define CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX 2
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX
-#define CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX 24
+#define CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX 16
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX 288
+#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX 192
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ 576
+#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ 384
 #endif
 
 #ifdef __cplusplus

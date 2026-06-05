@@ -12,7 +12,7 @@ bool g_provisioning_mode = false;
 tusb_desc_device_t const desc_device_audio = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = 0x0200,  // USB 2.0
+    .bcdUSB = 0x0110,  // USB 1.1 (Full Speed only)
     .bDeviceClass = 0x00,
     .bDeviceSubClass = 0x00,
     .bDeviceProtocol = 0x00,
@@ -30,7 +30,7 @@ tusb_desc_device_t const desc_device_audio = {
 tusb_desc_device_t const desc_device_provisioning = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = 0x0200,  // USB 2.0
+    .bcdUSB = 0x0110,  // USB 1.1 (Full Speed only)
     .bDeviceClass = TUSB_CLASS_MISC,
     .bDeviceSubClass = MISC_SUBCLASS_COMMON,
     .bDeviceProtocol = MISC_PROTOCOL_IAD,
@@ -74,7 +74,7 @@ uint8_t const desc_configuration_audio[] = {
     TUD_AUDIO_DESC_STD_AC(ITF_NUM_AUDIO_CONTROL, 0, 0),
 
     // Audio Control Interface (Class-Specific Header) - UAC 1.0 format
-    9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_HEADER, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(30), 1, (uint8_t)(ITF_NUM_AUDIO_STREAMING),
+    9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_HEADER, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(39), 1, (uint8_t)(ITF_NUM_AUDIO_STREAMING),  // wTotalLength=39: StdAC(9)+Hdr(9)+IT(12)+OT(9)
 
     // Input Terminal
     12, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_INPUT_TERMINAL, 0x01, U16_TO_U8S_LE(AUDIO_TERM_TYPE_USB_STREAMING), 0x00, 2, U16_TO_U8S_LE(0x0003), 0x00, 0x00,
