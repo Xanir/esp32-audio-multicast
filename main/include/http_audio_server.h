@@ -3,21 +3,19 @@
 
 #include "audio_buffer.h"
 #include "esp_err.h"
-#include "esp_http_server.h"
 
 class HTTPAudioServer {
-private:
-    AudioBuffer* buffer;
-    httpd_handle_t server;
-    bool running;
-
 public:
     HTTPAudioServer(AudioBuffer* audio_buffer);
     ~HTTPAudioServer();
 
-    esp_err_t start(uint16_t port = 80);
+    esp_err_t start(uint16_t port = 0);
     void stop();
     bool isRunning();
+
+private:
+    AudioBuffer* buffer;
+    bool running;
 };
 
 #endif

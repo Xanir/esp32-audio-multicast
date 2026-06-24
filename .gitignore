@@ -1,11 +1,12 @@
-# PlatformIO
-.pio/
+# AI
+.ai/playground
+
+# Build
 .vscode/
 
 # ESP-IDF
 build/
 managed_components/
-sdkconfig
 sdkconfig.old
 sdkconfig.*.old
 dependencies.lock

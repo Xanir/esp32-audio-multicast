@@ -27,7 +27,7 @@ extern "C" {
 
 // Defined by compiler flags
 #ifndef CFG_TUSB_DEBUG
-#define CFG_TUSB_DEBUG 0
+#define CFG_TUSB_DEBUG 2
 #endif
 
 // Enable Device stack
@@ -50,7 +50,7 @@ extern "C" {
 
 //------------- CLASS -------------//
 #ifndef CFG_TUD_CDC
-#define CFG_TUD_CDC 1
+#define CFG_TUD_CDC 0
 #endif
 #ifndef CFG_TUD_MSC
 #define CFG_TUD_MSC 0
@@ -73,11 +73,16 @@ extern "C" {
 #endif
 
 // Audio Class Configuration
-// Function descriptor length - calculated for stereo speaker (2 channel output)
-// Includes IAD, AC interface, Clock Source, Input Terminal, Output Terminal,
-// AS interfaces (2), Type I Format, ISO EP, and CS ISO EP descriptors
+// Function descriptor length for UAC 1.0 stereo speaker (2 ch OUT with Feature Unit)
+// = IAD(8) + StdAC(9) + CS AC Hdr(9) + IT(12) + FU(10) + OT(9)
+//   + StdAS Alt0(9) + StdAS Alt1(9) + AS Gen(7) + FormatType(11) + EP(9) + CS EP(7)
+// Function descriptor length = total config - 9-byte config descriptor
+// = 118 - 9 = 109 (IAD + all audio IFs + class-specific + EPs)
+// TinyUSB subtracts TUD_AUDIO_DESC_IAD_LEN (8) internally when computing
+// bounds from the AC interface pointer, so this value must NOT include
+// the config descriptor; it starts from the IAD.
 #ifndef CFG_TUD_AUDIO_FUNC_1_DESC_LEN
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN (8 + 9 + 9 + 8 + 17 + 12 + 9 + 9 + 16 + 6 + 7 + 8)
+#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN 109
 #endif
 #ifndef CFG_TUD_AUDIO_FUNC_1_N_AS_INT
 #define CFG_TUD_AUDIO_FUNC_1_N_AS_INT 1

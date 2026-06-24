@@ -5,7 +5,7 @@
 #include "audio_buffer.h"
 #include "http_audio_server.h"
 #include "wifi_helper.h"
-#include "usb_audio.h"
+#include "my_tusb_audio.h"
 
 static const char* TAG = "Main";
 
@@ -21,7 +21,7 @@ static USBAudio* usbAudio = nullptr;
 // Task to monitor system status
 void status_task(void* arg) {
     while (true) {
-        ESP_LOGI(TAG, "Buffer: %zu bytes | HTTP: %s",
+        ESP_LOGI(TAG, "Buffer: %zu bytes | Network: %s",
                  audioBuffer->getAvailable(),
                  httpServer->isRunning() ? "Running" : "Stopped");
 
@@ -31,6 +31,13 @@ void status_task(void* arg) {
 
 extern "C" void app_main(void)
 {
+    // Compile-time guard: verify the Audio Class is enabled in sdkconfig.
+    // Without this, TinyUSB won't compile the audio driver and the device
+    // will fail to enumerate as a USB Audio speaker.
+#if !defined(CFG_TUD_AUDIO) || CFG_TUD_AUDIO != 1
+    #error "CFG_TUD_AUDIO is NOT active! Ensure tusb_config.h defines CFG_TUD_AUDIO=1."
+#endif
+
     ESP_LOGI(TAG, "===========================================");
     ESP_LOGI(TAG, "ESP32 WiFi Audio Multicast");
     ESP_LOGI(TAG, "===========================================");
@@ -62,23 +69,21 @@ extern "C" void app_main(void)
     ESP_LOGI(TAG, "  Password: %s", WIFI_PASS);
     ESP_LOGI(TAG, "  IP: %s", wifi->getIPAddress().c_str());
 
-    // Start HTTP server
-    ESP_LOGI(TAG, "Starting HTTP audio server...");
+    // Start network distribution skeleton (UDP multicast will be implemented here)
+    ESP_LOGI(TAG, "Starting network distribution skeleton...");
     httpServer = new HTTPAudioServer(audioBuffer);
-    ret = httpServer->start(80);
+    ret = httpServer->start(0);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start HTTP server");
+        ESP_LOGE(TAG, "Failed to start network distribution");
         return;
     }
 
-    ESP_LOGI(TAG, "HTTP server started on port 80");
-    ESP_LOGI(TAG, "Open browser to: http://%s", wifi->getIPAddress().c_str());
+    ESP_LOGI(TAG, "Network distribution ready (no transport active)");
 
     ESP_LOGI(TAG, "===========================================");
     ESP_LOGI(TAG, "System ready!");
     ESP_LOGI(TAG, "1. Connect to WiFi: %s", WIFI_SSID);
-    ESP_LOGI(TAG, "2. Open browser: http://%s", wifi->getIPAddress().c_str());
-    ESP_LOGI(TAG, "3. Stream audio via HTTP endpoint");
+    ESP_LOGI(TAG, "2. USB Audio streaming active");
     ESP_LOGI(TAG, "===========================================");
 
     // Create status monitoring task

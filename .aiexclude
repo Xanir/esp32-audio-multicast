@@ -27,6 +27,8 @@ bld/
 .history/
 
 # Exclude package managers and build tools
+managed_components/
+.pio/
 node_modules/
 build/
 dist/
@@ -50,4 +52,4 @@ vendor/
 
 # Exclude IDE metadata
 .idea/
-*.sln.iml   
+*.sln.iml
