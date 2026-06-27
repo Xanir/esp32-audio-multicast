@@ -1,4 +1,4 @@
 # idf_component.yml
 
 dependencies:
-  espressif/tinyusb: ">=0.17.0"
+  espressif/tinyusb: ">=2.2.1"

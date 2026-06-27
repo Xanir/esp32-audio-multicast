@@ -5,26 +5,18 @@
 #include "freertos/task.h"
 #include <string.h>
 
-// Enable DWC2 peripheral clock and configure USB WRAP before tud_init()
 #include "soc/usb_wrap_struct.h"
-#include "soc/system_struct.h"
-#include "esp_intr_alloc.h"
-#include "soc/interrupts.h"
 
 extern "C" {
+#include "esp_private/usb_phy.h"
 #include "tusb.h"
 
 // Force linker to retain descriptor callbacks from usb_descriptors.c
 void usb_descriptor_retain_guard(void);
 
-// Mode flag — defined in usb_descriptors.c, hardcoded to false (audio mode)
-extern bool g_provisioning_mode;
-
-// Descriptor data — served to host via callbacks in usb_descriptors.c
+// Descriptor arrays — defined in usb_descriptors.c
 extern const tusb_desc_device_t desc_device_audio;
-extern const uint8_t desc_configuration_audio[];
-extern const tusb_desc_device_t desc_device_provisioning;
-extern const uint8_t desc_configuration_provisioning[];
+extern const uint8_t desc_configuration[];
 }
 
 static const char* TAG = "USBAudio";
@@ -39,14 +31,40 @@ static const char* TAG = "USBAudio";
 
 // USB device task — polls tud_task() at 1 ms intervals
 static TaskHandle_t s_usb_task_handle = NULL;
+static volatile bool s_mounted = false;
 
 static void usb_device_task(void* param)
 {
     (void)param;
+    int loop_count = 0;
+    int led_state = 0;
     while (true) {
         tud_task();
         vTaskDelay(pdMS_TO_TICKS(1));
+        // Heartbeat LED: toggle every 500ms while waiting for mount.
+        // Once mounted, LED stays OFF.
+        if (++loop_count >= 500) {
+            loop_count = 0;
+            if (!s_mounted) {
+                led_state ^= 1;
+                gpio_set_level(GPIO_NUM_21, led_state ? 0 : 1);
+            }
+        }
     }
+}
+
+// TinyUSB mount/unmount callbacks — tells us when the host enumerates us
+// LED: OFF = mounted (success!)
+extern "C" void tud_mount_cb(void)
+{
+    s_mounted = true;
+    gpio_set_level(GPIO_NUM_21, 1);  // LED OFF = mounted!
+}
+
+extern "C" void tud_umount_cb(void)
+{
+    s_mounted = false;
+    // LED will resume blinking via task loop
 }
 
 // Global reference to buffer for USB callbacks
@@ -70,10 +88,8 @@ static void dump_bytes(const char* label, const uint8_t* data, size_t len) {
 }
 
 static void dump_all_descriptors(void) {
-    const tusb_desc_device_t* dev = g_provisioning_mode
-        ? &desc_device_provisioning : &desc_device_audio;
-    const uint8_t* cfg = g_provisioning_mode
-        ? desc_configuration_provisioning : desc_configuration_audio;
+    const tusb_desc_device_t* dev = &desc_device_audio;
+    const uint8_t* cfg = desc_configuration;
     uint16_t cfg_len = cfg[2] | (cfg[3] << 8);
 
     dump_bytes("Device Descriptor", (const uint8_t*)dev, sizeof(*dev));
@@ -348,36 +364,64 @@ esp_err_t USBAudio::init() {
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&diag_led);
-
-    g_provisioning_mode = false;
+    gpio_set_level(GPIO_NUM_21, 1);  // LED OFF while init is in progress
 
     // -------------------------------------------------------------
-    // The DWC2 peripheral clock is gated by ESP-IDF startup.
-    // Enable the AHB clock and de-assert reset. The managed core's
-    // dcd_disconnect/connect handle the USB WRAP correctly via
-    // the TUP_USBIP_DWC2_ESP32 paths in dcd_dwc2.c.
+    // Initialize the ESP32-S3's internal USB OTG PHY via the ESP-IDF
+    // driver.  This switches the USB pads from the ROM bootloader's
+    // USB-Serial-JTAG PHY to the DWC2 UTMI+ PHY, enables the AHB
+    // clock, de-asserts reset, and disables the JTAG PHY to avoid
+    // contention on D+/D-.
     // -------------------------------------------------------------
+    usb_phy_config_t phy_config = {};
+    phy_config.controller = USB_PHY_CTRL_OTG;
+    phy_config.target = USB_PHY_TARGET_INT;
+    phy_config.otg_mode = USB_OTG_MODE_DEVICE;
+    phy_config.otg_speed = USB_PHY_SPEED_UNDEFINED;
 
-    // Enable DWC2 AHB bus clock
-    SYSTEM.perip_clk_en0.usb_clk_en = 1;
-    // De-assert USB reset
-    SYSTEM.perip_rst_en0.usb_rst = 0;
-
-    // Forcefully release any stale interrupt handler (ROM bootloader)
-    // so that dcd_int_enable inside tud_init() can allocate ours
-    intr_handle_t old_handle;
-    esp_intr_alloc(ETS_USB_INTR_SOURCE, ESP_INTR_FLAG_LOWMED, NULL, NULL, &old_handle);
-    if (old_handle) esp_intr_free(old_handle);
+    usb_phy_handle_t phy_handle;
+    esp_err_t phy_err = usb_new_phy(&phy_config, &phy_handle);
+    if (phy_err != ESP_OK) {
+        ESP_LOGE(TAG, "usb_new_phy failed: %s", esp_err_to_name(phy_err));
+        // Fast LED blink: PHY init failure
+        while (1) {
+            gpio_set_level(GPIO_NUM_21, 0);
+            vTaskDelay(pdMS_TO_TICKS(125));
+            gpio_set_level(GPIO_NUM_21, 1);
+            vTaskDelay(pdMS_TO_TICKS(125));
+        }
+    }
 
     // Force linker to retain our descriptor callbacks (see usb_descriptors.c)
     usb_descriptor_retain_guard();
 
+    // Give the DWC2 core control of the D+ pull-up BEFORE tud_init().
+    // usb_new_phy() sets pad_pull_override = 1 (USB_WRAP drives D+),
+    // but the DWC2 core must control D+ during its own init sequence
+    // so it can properly complete SET_CONFIGURATION handshakes later.
+    USB_WRAP.otg_conf.pad_pull_override = 0;
+
     bool ok = tud_init(BOARD_TUD_RHPORT);
     if (!ok) {
+        ESP_LOGE(TAG, "tud_init failed");
         return ESP_FAIL;
     }
 
-    gpio_set_level(GPIO_NUM_21, 0);  // ON — tud_init succeeded
+    // Start the USB device task that polls tud_task() at 1 ms intervals.
+    // Without this, TinyUSB never processes USB events and the ROM
+    // bootloader's USB-Serial-JTAG descriptor remains active.
+    BaseType_t task_created = xTaskCreate(
+        usb_device_task,
+        "usbd",
+        4096,
+        NULL,
+        5,    // priority (same as TinyUSB typical config)
+        &s_usb_task_handle);
+    if (task_created != pdPASS) {
+        return ESP_FAIL;
+    }
+
+    gpio_set_level(GPIO_NUM_21, 0);  // LED ON — init succeeded, waiting for mount
     initialized = true;
     return ESP_OK;
 }

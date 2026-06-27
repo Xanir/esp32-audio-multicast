@@ -11,6 +11,10 @@ extern "C" {
 #define CFG_TUSB_MCU OPT_MCU_ESP32S3
 #endif
 
+#ifndef CFG_TUSB_OS
+#define CFG_TUSB_OS OPT_OS_FREERTOS
+#endif
+
 // RHPort number used for device
 #ifndef BOARD_TUD_RHPORT
 #define BOARD_TUD_RHPORT 0
@@ -27,7 +31,7 @@ extern "C" {
 
 // Defined by compiler flags
 #ifndef CFG_TUSB_DEBUG
-#define CFG_TUSB_DEBUG 2
+#define CFG_TUSB_DEBUG 0
 #endif
 
 // Enable Device stack
@@ -123,9 +127,8 @@ extern "C" {
 // EP and buffer size - for 48kHz, stereo, 16-bit
 // 48000 samples/sec * 2 channels * 2 bytes/sample = 192000 bytes/sec
 // For 1ms frame: 192 bytes
-#ifndef CFG_TUD_AUDIO_EP_SZ_OUT
-#define CFG_TUD_AUDIO_EP_SZ_OUT 192
-#endif
+#define CFG_TUD_AUDIO_EP_SZ_IN      192
+#define CFG_TUD_AUDIO_EP_SZ_OUT     192
 
 #ifndef CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX
 #define CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX 2

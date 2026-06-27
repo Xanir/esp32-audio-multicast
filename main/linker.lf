@@ -1,0 +1,13 @@
+[mapping:override_tinyusb_descriptors]
+archive: libespressif__tinyusb.a
+entries:
+    usbd:tud_descriptor_device_cb (exclude)
+    usbd:tud_descriptor_configuration_cb (exclude)
+    usbd:tud_descriptor_string_cb (exclude)
+
+[mapping:force_main_descriptors]
+archive: libmain.a
+entries:
+    usbd:tud_descriptor_device_cb (exclude)
+    usbd:tud_descriptor_configuration_cb (exclude)
+    usbd:tud_descriptor_string_cb (exclude)
