@@ -31,13 +31,6 @@ void status_task(void* arg) {
 
 extern "C" void app_main(void)
 {
-    // Compile-time guard: verify the Audio Class is enabled in sdkconfig.
-    // Without this, TinyUSB won't compile the audio driver and the device
-    // will fail to enumerate as a USB Audio speaker.
-#if !defined(CFG_TUD_AUDIO) || CFG_TUD_AUDIO != 1
-    #error "CFG_TUD_AUDIO is NOT active! Ensure tusb_config.h defines CFG_TUD_AUDIO=1."
-#endif
-
     ESP_LOGI(TAG, "===========================================");
     ESP_LOGI(TAG, "ESP32 WiFi Audio Multicast");
     ESP_LOGI(TAG, "===========================================");

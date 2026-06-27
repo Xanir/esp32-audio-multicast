@@ -3,5 +3,5 @@
 dependencies:
   # Use the Espressif cJSON managed component from the registry
   espressif/cjson: "*"
-  # TinyUSB core for USB Audio Device support (esp_tinyusb wrapper is BANNED)
-  espressif/tinyusb: ">=0.17.0"
+  # USB Audio Class 1.0 device driver (built on TinyUSB internally)
+  espressif/usb_device_uac: "^1.3.0"

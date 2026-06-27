@@ -54,42 +54,38 @@ recreated under `.ai/playground/` instead.
 Before creating a new file anywhere in the project, check whether an existing
 file or mechanism already serves the purpose. Do not add redundant files.
 
-### Rule 3: esp_tinyusb is BANNED
+### Rule 3: esp_tinyusb is BANNED; use espressif/usb_device_uac instead
 
 The `espressif/esp_tinyusb` managed component (the ESP-IDF TinyUSB wrapper)
 is **BANNED** from this project. It does not support UAC 1.0 in any capacity.
 
+The project now uses **[`espressif/usb_device_uac`](https://github.com/espressif/esp-iot-solution/tree/master/components/usb/usb_device_uac)**
+v1.3.1, which provides proper UAC 1.0 support by wrapping TinyUSB internally
+with correct descriptor generation, PHY initialization, and audio streaming
+callbacks. The component depends on `espressif/tinyusb` as an internal
+dependency — this is fine because usb_device_uac handles the UAC 1.0 layer.
+
 **Background**: `esp_tinyusb` provides Kconfig integration, default descriptor
 generation, and a convenience API (`tinyusb_driver_install()`). Its built-in
-audio descriptor support targets UAC 2.0 exclusively. This project requires
-UAC 1.0 (USB Audio Class 1.0) for broad host OS compatibility (Windows,
-macOS, Linux), so the wrapper's audio facilities are unusable.
+audio descriptor support targets UAC 2.0 exclusively. `usb_device_uac` from
+the `esp-iot-solution` repository provides the same convenience layer but with
+proper UAC 1.0 support, including auto-generated descriptors from Kconfig.
 
 **What this means in practice**:
 - **DO NOT** add, re-add, or upgrade `espressif/esp_tinyusb` as a dependency
   in any `idf_component.yml` file
-- **DO NOT** add `esp_tinyusb` to any `REQUIRES` list in CMakeLists.txt
 - **DO NOT** use `espressif/esp_tinyusb` Kconfig symbols (`CONFIG_TINYUSB_*`)
-  for audio-related configuration
-- **DO NOT** rely on `esp_tinyusb` default audio descriptors or class-driver
-  configuration — all UAC 1.0 descriptors are hand-crafted as explicit
-  `uint8_t` arrays in `usb_descriptors.c`
+- **DO NOT** add `espressif/tinyusb` as a direct dependency — it is pulled
+  in automatically by `usb_device_uac`
+- **DO NOT** create custom `tusb_config.h` or hand-crafted UAC descriptors —
+  `usb_device_uac` auto-generates everything from Kconfig
+- **DO NOT** manually init the USB PHY, TinyUSB stack, or USB task —
+  `uac_device_init()` handles all of this
 
-**What IS allowed**: Direct use of the upstream TinyUSB core library
-(`espressif/tinyusb`, not `espressif/esp_tinyusb`) for low-level USB stack
-facilities (DWC2 controller driver, class driver callbacks, etc.), provided
-no UAC 2.0 assumptions from the wrapper layer leak in.
-
-**Note on HiFiPhile's fork**: HiFiPhile's UAC 1.0 additions to TinyUSB have
-been merged upstream into hathach/tinyusb and are present in the
-`espressif/tinyusb` v0.19.0 managed component via `CFG_TUD_AUDIO_VERSION
-AUDIO_V1`. HiFiPhile's own fork lacks an ESP32-S3 port (`src/portable/espressif/`
-does not exist), so it cannot be used directly on this hardware without
-significant porting work. The compile-time guard in `usb_audio.cpp` ensures
-UAC 2.0 can never be compiled.
-
-**Enforcement**: Any addition of `espressif/esp_tinyusb` as a dependency or
-use of its audio facilities will be reverted.
+**Enforcement**: Any addition of `espressif/esp_tinyusb` as a dependency will
+be reverted. Any manual TinyUSB plumbing (PHY init, descriptor callbacks,
+`tud_init()`, `tud_task()` loops, `--wrap` linker flags) that duplicates
+what `usb_device_uac` already handles will be reverted.
 
 ---
 
@@ -106,11 +102,10 @@ use of its audio facilities will be reverted.
 ┌──────────────────────────────────────────────────────┐
 │  ESP32S3 Core 1 — USB Ingest                          │
 │  ┌────────────────────────────────────────────────┐   │
-│  │ tud_audio_rx_done_pre_read_cb()                 │   │
-│  │   → tud_audio_read() into temp buffer           │   │
-│  │   → AudioBuffer::write()                        │   │
+│  │ uac_device_output_cb(buf, len)                 │   │
+│  │   → AudioBuffer::write(buf, len)               │   │
 │  └────────────────────────────────────────────────┘   │
-│  TinyUSB task (priority 5, 4096 stack)                │
+│  usb_device_uac internal TinyUSB task (priority 5)     │
 └─────────────────┬────────────────────────────────────┘
                   │  Shared PSRAM Ring Buffer
                   │  AudioBuffer (64 KB, mutex-protected)
@@ -135,7 +130,8 @@ use of its audio facilities will be reverted.
 **Note**: Core affinity is not yet explicitly pinned; the architecture
 description above represents the *intended* dual-core split. Currently
 everything runs on the default core. Explicit task-to-core pinning is a
-planned optimization.
+planned optimization. The usb_device_uac component creates its own
+TinyUSB task internally (configurable via `CONFIG_UAC_TINYUSB_TASK_CORE`).
 
 ---
 
@@ -145,7 +141,7 @@ See [`.ai/project-index.md`](.ai/project-index.md) for the canonical project fil
 
 ---
 
-## USB Descriptors (Dual-Mode, Mutually Exclusive)
+## USB Descriptors (Auto-Generated by usb_device_uac)
 
 The device presents **one of two USB personalities** selected at boot by GPIO 18.
 The modes are **mutually exclusive** — the device is never a composite device.
@@ -156,97 +152,66 @@ It is always either an Audio speaker OR a CDC serial device, never both at once.
 | HIGH    | **Audio (Speaker)** | UAC 1.0 only — appears as a USB speaker to the host |
 | LOW     | **Provisioning**    | CDC ACM only — appears as a serial/COM port |
 
-### Audio Mode Descriptor Layout
+### Audio Mode Descriptors
 
-**Descriptors are built with explicit uint8_t arrays — no TinyUSB macros.**
-This avoids macro mismatches between the ESP-IDF TinyUSB fork (UAC 2.0-oriented)
-and our UAC 1.0 target. Only standard USB constants from TinyUSB headers are used.
+**Descriptors are auto-generated by `usb_device_uac` from Kconfig settings.**
+The component reads `CONFIG_UAC_*` symbols (`sdkconfig.defaults`) and generates
+correct UAC 1.0 descriptors internally. No hand-crafted `uint8_t` arrays are
+needed. The component handles all class-specific control requests (mute,
+volume, sampling frequency) automatically.
+
+Descriptor layout (generated by component):
 
 ```
 Device Descriptor
   bcdUSB:             0x0110 (USB 1.1)
-  idVendor/idProduct: 0x303A / 0x4004 (Espressif)
+  idVendor/idProduct: Configurable via CONFIG_UAC_TUSB_VID/PID
   bMaxPacketSize0:    64
 
-Configuration Descriptor (118 bytes total)
+Configuration Descriptor (~118 bytes, audio-only)
   ├── Config (9 bytes)
   ├── IAD (8 bytes):            Audio, 2 interfaces, protocol=0x00 (UAC 1.0)
   ├── AudioControl IF (std):    ITF 0, alt 0, ep 0
   ├── AC Header (CS, 9 bytes):  UAC 1.0, wTotalLength=40
   ├── Input Terminal (CS, 12 bytes):  USB Streaming, 2 channels
-  ├── Feature Unit (CS, 10 bytes):    Mute + Volume (unit ID 2)
-  ├── Output Terminal (CS, 9 bytes):  Generic Speaker (source=2)
+  ├── Feature Unit (CS, 10 bytes):    Mute + Volume
+  ├── Output Terminal (CS, 9 bytes):  Generic Speaker
   ├── AudioStreaming IF Alt 0 (std):  ITF 1, alt 0, ep 0  (zero bandwidth)
   ├── AudioStreaming IF Alt 1 (std):  ITF 1, alt 1, ep 1  (operational)
-  ├── AS General (CS, 7 bytes):       Adaptive source, PCM
+  ├── AS General (CS, 7 bytes):       PCM, Adaptive
   ├── Type I Format (CS, 11 bytes):   PCM, 2 ch, 16-bit, 48000 Hz
-  ├── Endpoint OUT (9 bytes):         EP 1 OUT, Isochronous, Adaptive, 192 bytes
+  ├── Endpoint OUT (9 bytes):         EP 1 OUT, Isochronous Adaptive, 192 bytes
   └── CS EP (7 bytes):                Audio EP general
 ```
 
-★ **wTotalLength = 40**. Per UAC 1.0 spec, wTotalLength counts only
-class-specific AC descriptors: Header(9) + InputTerminal(12) + FeatureUnit(10)
-+ OutputTerminal(9). The standard AC interface descriptor is NOT class-specific
-and must NOT be included. A Feature Unit is required for Windows usbaudio.sys
-compatibility.
+### Customizing Descriptors
 
-**Key descriptor details** (`usb_descriptors.c`):
-
-| Field                        | Value                     |
-|------------------------------|---------------------------|
-| Channels                     | `2` (stereo)                          |
-| Bit depth                    | `16`                                  |
-| Sample rate                  | `48000`                               |
-| `CFG_TUD_AUDIO_EP_SZ_OUT`    | `192` (48k × 2ch × 2B × 1ms frame)    |
-| Endpoint type                | Isochronous OUT, Adaptive             |
-| EP address                   | `0x01`                                |
-| `CONFIG_AUDIO_TOTAL_LEN`     | `118` (9+8+9+9+12+10+9+9+9+7+11+9+7)    |
-
-Compile-time `_Static_assert` validates the array size matches `CONFIG_AUDIO_TOTAL_LEN`.
+To use custom descriptors instead of auto-generated ones, set
+`CONFIG_USB_DEVICE_UAC_AS_PART=y` in sdkconfig and provide your own
+`tusb_config.h` and descriptor source. This is only needed for unusual
+configurations like composite devices or CDC provisioning mode.
 
 ---
 
 ## Audio Configuration: Where Each Setting Is Defined
 
-There are **three places** where audio parameters are defined — it's important
-to know which one actually takes effect:
+Audio parameters are now defined in **two places** (down from four):
 
-### 1. `main/CMakeLists.txt` build_flags (COMMAND-LINE — highest priority)
-```cmake
-target_compile_definitions(${COMPONENT_TARGET} PRIVATE
-    CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX=2
-    CFG_TUD_AUDIO_FUNC_1_CHANNEL_PER_FIFO_RX=2
-    CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX=2
-    CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX=16
-    CFG_TUD_AUDIO_FUNC_1_FORMAT_1_N_BYTES_PER_SAMPLE_RX=2
-    CFG_TUD_AUDIO_FUNC_1_FORMAT_1_RESOLUTION_RX=16
-    CFG_TUD_AUDIO_EP_SZ_OUT=192
-    CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX=192
-    CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ=384
-    CFG_TUD_AUDIO_FUNC_1_DESC_LEN=109
-    CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ=64
-    CFG_TUD_AUDIO_ENABLE_EP_OUT=1
-)
+### 1. `sdkconfig.defaults` (KCONFIG — primary, single source of truth)
+
 ```
-**These `-D` flags always win.** They are processed before any header file.
+CONFIG_UAC_SAMPLE_RATE=48000
+CONFIG_UAC_SPEAKER_CHANNEL_NUM=2
+CONFIG_UAC_MIC_CHANNEL_NUM=0
+CONFIG_UAC_BIT_RESOLUTION_16=y
+CONFIG_UAC_SPK_INTERVAL_MS=10
+```
+The `usb_device_uac` component reads these Kconfig symbols and auto-generates
+correct USB descriptors and TinyUSB audio configuration internally. These are
+the **only** settings that affect the actual USB descriptor bytes on the wire.
 
-### 2. `tusb_config.h` (HEADER — fallback defaults)
-Contains `#ifndef` guards so it only supplies values when not already defined
-by the `-D` build flags. When changing audio format, update
-both files to keep them in sync.
+### 2. `audio_config.h` (APPLICATION — used by HTTP server)
 
-### 3. `usb_descriptors.c` (RUNTIME — descriptor bytes on the wire)
-All descriptor bytes are explicit uint8_t arrays. Audio parameters are hardcoded
-in the descriptor bytes:
-- Sample rate: `48000` (embedded in Type I Format descriptor, offset 88-90)
-- Channels: `2` (in Input Terminal, Type I Format)
-- Bit depth: `16` (in Type I Format: bSubframeSize=2, bBitResolution=16)
-- EP size: `CFG_TUD_AUDIO_EP_SZ_OUT` (= 192, from `-D` flag)
-These define the *actual descriptor bytes* sent to the USB host. They must
-match the TinyUSB configuration or the host OS will reject or misconfigure
-the device.
-
-### 4. `audio_config.h` (APPLICATION — used by HTTP server)
 ```c
 #define AUDIO_SAMPLE_RATE 48000
 #define AUDIO_CHANNELS 2
@@ -254,6 +219,7 @@ the device.
 ```
 Used by the HTTP status endpoint (`/status`) and by client-side JavaScript
 (`AudioContext.sampleRate = 48000`, `Int16Array`, frame size = 4 bytes).
+Must match the Kconfig values manually.
 
 ---
 
@@ -283,13 +249,10 @@ class AudioBuffer {
 Host USB OUT EP (192 B/ms frame)
     │
     ▼
-tud_audio_rx_done_pre_read_cb()          [TinyUSB ISR context]
-    │  n_bytes_received (typ. 192)
+uac_device_output_cb(buf, len)            [usb_device_uac callback]
+    │  receives audio data directly from TinyUSB
     ▼
-tud_audio_read(temp_buffer, n_bytes)      [copies from TinyUSB FIFO]
-    │
-    ▼
-AudioBuffer::write(temp_buffer, n_bytes)  [into PSRAM ring buffer]
+AudioBuffer::write(buf, len)              [into PSRAM ring buffer]
     ║
     ║  (shared mutex-protected buffer)
     ║
@@ -329,35 +292,23 @@ docker run --rm -v $PWD:/project -w /project espressif/idf:release-v6.0 idf.py b
 ### Component Dependencies (`main/CMakeLists.txt`)
 
 ```
-REQUIRES soc nvs_flash espressif__tinyusb esp_wifi esp_event esp_netif
+REQUIRES soc nvs_flash esp_phy esp_wifi esp_event esp_netif
 ```
 
-#### Descriptor Callback Wrap (DO NOT REMOVE)
-
-The managed `espressif__tinyusb` core library's link order takes precedence
-over user-defined symbols. To force our UAC 1.0 descriptors to be served,
-`--wrap` linker flags redirect TinyUSB's internal calls to our functions:
-
-```cmake
-target_link_options(${COMPONENT_TARGET} PRIVATE
-    "-Wl,--wrap=tud_descriptor_device_cb"
-    "-Wl,--wrap=tud_descriptor_configuration_cb"
-    "-Wl,--wrap=tud_descriptor_string_cb"
-)
-```
-
-These flags cause the linker to rename `tud_descriptor_*_cb` →
-`__wrap_tud_descriptor_*_cb` for all callers. Our descriptor callbacks in
-`usb_descriptors.c` MUST use the `__wrap_` prefix to match. Removing these
-flags will cause the device to serve default CDC+Vendor descriptors instead
-of our UAC 1.0 audio descriptors.
+The `espressif/usb_device_uac` managed component handles all USB initialization
+internally — it pulls in `espressif/tinyusb` as its own dependency. No TinyUSB
+plumbing is needed in the application CMakeLists.txt.
 
 ### sdkconfig Key Settings
 
-- `CONFIG_TINYUSB_AUDIO_ENABLED1=y` — USB Audio class enabled
-- `CONFIG_TINYUSB_CDC_ENABLED=n` — CDC disabled (only used in provisioning mode)
+- `CONFIG_UAC_SAMPLE_RATE=48000` — 48 kHz
+- `CONFIG_UAC_SPEAKER_CHANNEL_NUM=2` — stereo output
+- `CONFIG_UAC_MIC_CHANNEL_NUM=0` — no microphone
+- `CONFIG_UAC_BIT_RESOLUTION_16=y` — 16-bit audio
+- `CONFIG_UAC_TUSB_VID=0x303A` / `CONFIG_UAC_TUSB_PID=0x4004` — custom USB IDs
+- `CONFIG_UAC_TINYUSB_TASK_CORE=-1` — no core pinning
 - `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y` — AP mode required
-- `CONFIG_FREERTOS_HZ=1000` — 1 kHz tick for responsive scheduling
+- `CONFIG_FREERTOS_HZ=100` — 100 Hz tick
 - WiFi buffers increased for audio streaming (dynamic RX/TX = 32)
 - LWIP TCP send/window buffers = 8192
 - Bluetooth fully disabled to save flash
@@ -367,17 +318,25 @@ of our UAC 1.0 audio descriptors.
 
 ## Important Implementation Notes
 
-### TinyUSB Callback Registration
-Audio callbacks (`tud_audio_rx_done_pre_read_cb`, `tud_audio_set_req_ep_cb`,
-etc.) are defined in `usb_audio.cpp` and linked by TinyUSB at runtime. They
-are **not** registered explicitly — TinyUSB finds them via C-linkage weak symbols.
+### USB Audio Callback
 
-**Critical**: All callbacks MUST be declared with `extern "C"` linkage.
-TinyUSB headers declare them as `extern "C"` weak functions; if defined with
-C++ linkage (name mangling) in a `.cpp` file, the linker will NOT override the
-weak defaults and TinyUSB will use empty stubs instead. This causes mandatory
-UAC 1.0 control requests (e.g., `GET_CUR SAMPLING FREQUENCY`) to STALL, which
-Windows interprets as a device error and triggers a bus reset / re-enumeration.
+Audio data from the host is delivered via a single callback registered with
+`uac_device_init()`:
+
+```c
+typedef esp_err_t (*uac_output_cb_t)(uint8_t *buf, size_t len, void *cb_ctx);
+```
+
+The component handles all TinyUSB-level details internally:
+- USB PHY initialization (clocks, pad routing, JTAG PHY disable)
+- TinyUSB stack init (`tud_init`)
+- TinyUSB task creation
+- UAC 1.0 descriptor auto-generation
+- All class-specific control requests (mute, volume, sampling frequency)
+
+Additional callbacks for mute and volume can be registered via:
+- `uac_set_mute_cb_t` — `void (*)(uint32_t mute, void *cb_ctx)`
+- `uac_set_volume_cb_t` — `void (*)(uint32_t volume, void *cb_ctx)`
 
 ### Mode Detection via GPIO 18
 On boot (`USBAudio::init()`), GPIO 18 is read:
@@ -436,16 +395,19 @@ Tests validate:
 ## AI Context Files (`.ai/`)
 
 The `.ai/` directory contains deep-reference files for the coding agent.
-When working on TinyUSB, USB descriptors, or Windows enumeration issues,
+When working on USB, descriptors, or Windows enumeration issues,
 **check [`index.md`](.ai/index.md) first** — it maps each file to its
 topic so you can load only what's relevant.
 
-| File | When to load |
-|------|-------------|
-| `tinyusb-audio-callbacks.md` | Debugging callback linkage, STALLs, Code 10 after enumeration |
-| `tinyusb-config-system.md` | Changing audio format, build flags, or `CFG_TUD_*` macros |
-| `windows-usb-enumeration.md` | Interpreting Wireshark USB captures, diagnosing Code 10 patterns |
-| `test_updates.md` | Adding new descriptor validations to the test suite |
+| File | When to load | Status |
+|------|-------------|--------|
+| `usb_device_uac-api.md` | Understanding the usb_device_uac component API, callbacks, Kconfig | Current |
+| `windows-usb-enumeration.md` | Interpreting Wireshark USB captures, diagnosing Code 10 patterns | Current |
+| `test_updates.md` | Adding new descriptor validations to the test suite | Needs update |
+| `tinyusb-audio-callbacks.md` | Historical reference: raw TinyUSB callback system (pre-usb_device_uac) | ⚠️ ARCHIVAL |
+| `tinyusb-config-system.md` | Historical reference: TinyUSB config layers (pre-usb_device_uac) | ⚠️ ARCHIVAL |
+| `esp-tinyusb-component.md` | ⛔ BANNED component — archival reference only | ⛔ ARCHIVAL |
+| `usb-descriptors-architecture.md` | Historical reference: hand-crafted descriptors (pre-usb_device_uac) | ⚠️ ARCHIVAL |
 
 ### Playground Files (`.ai/playground/`)
 
@@ -483,15 +445,13 @@ has limited back-pressure).
 
 | File | What to change |
 |------|---------------|
-| `main/CMakeLists.txt` | `-DCFG_TUD_AUDIO_FUNC_1_*` build flags |
-| `tusb_config.h` | `#define CFG_TUD_AUDIO_FUNC_1_*` defaults |
-| `usb_descriptors.c` | Explicit bytes in Input Terminal, Type I Format, Endpoint descriptors |
+| `sdkconfig.defaults` | `CONFIG_UAC_SAMPLE_RATE`, `CONFIG_UAC_SPEAKER_CHANNEL_NUM`, `CONFIG_UAC_BIT_RESOLUTION_*` |
 | `audio_config.h` | `AUDIO_SAMPLE_RATE`, `AUDIO_CHANNELS`, `AUDIO_BIT_DEPTH` |
 | `http_audio_server.cpp` | JavaScript `sampleRate: 48000`, `Int16Array`, `frameSize = 4` |
-| `test/test_usb_descriptors.c` | Descriptor validation constants |
 
 ### EP Size Formula
 ```
-CFG_TUD_AUDIO_EP_SZ_OUT = sample_rate × num_channels × bytes_per_sample / 1000
+EP size = sample_rate × num_channels × bytes_per_sample / 1000
 ```
 For 48 kHz, 2 ch, 16-bit: `48000 × 2 × 2 / 1000 = 192 bytes`
+The usb_device_uac component calculates this automatically from Kconfig.
